@@ -4,7 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import random
-import re
+import shutil
 import subprocess
 import sys
 
@@ -42,7 +42,7 @@ def simulate(numbers, output):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--project", default=".", help="student project directory")
+    p.add_argument("--project", help="student project directory (default: current directory, or its parent when inside the tester)")
     p.add_argument("--binary", default="push_swap", help="binary path relative to project")
     p.add_argument("--checker", help="optional trusted checker path, relative to project")
     p.add_argument("--profile", choices=["classic", "strategies"], default="strategies")
@@ -58,9 +58,37 @@ def main():
     args = p.parse_args()
     if min(args.runs, args.timeout, args.build_timeout, args.limit100, args.limit500) <= 0:
         p.error("runs, timeouts and limits must be positive")
-    root = Path(args.project).resolve()
+    tester_dir = Path(__file__).resolve().parent
+    root = Path(args.project).expanduser().resolve() if args.project is not None else Path.cwd().resolve()
+    def has_makefile(directory):
+        return any((directory / name).is_file() for name in ("Makefile", "makefile", "GNUmakefile"))
+    def usable_project(directory):
+        return (directory / args.binary).is_file() if args.no_build else has_makefile(directory)
+    if args.project is None and root == tester_dir and not usable_project(root):
+        if usable_project(root.parent):
+            root = root.parent
+            print("Detected project in parent directory:", root, flush=True)
+    def setup_error(message):
+        print("[SETUP ERROR] " + message, file=sys.stderr)
+        print("Selected project: " + str(root), file=sys.stderr)
+        print('Run from the student project root, or specify --project "/path/to/student/project".', file=sys.stderr)
+        return 2
+    if not root.is_dir():
+        return setup_error("Project directory does not exist or is not a directory.")
+    if not args.no_build and not has_makefile(root):
+        return setup_error("No Makefile found. Select the directory containing the student's Makefile.")
+    if not args.no_build and not shutil.which("make"):
+        return setup_error("make is not installed or is not on PATH.")
+    if args.no_build and not usable_project(root):
+        return setup_error("No binary found with --no-build. Check --binary or remove --no-build.")
     binary = str((root / args.binary).resolve())
     checker = str((root / args.checker).resolve()) if args.checker else None
+    if args.no_build and not os.access(binary, os.X_OK):
+        return setup_error("Binary is not executable: " + binary)
+    if checker and (not Path(checker).is_file() or not os.access(checker, os.X_OK)):
+        return setup_error("Optional checker is missing or not executable: " + checker)
+    if args.interactive and not sys.stdin.isatty():
+        return setup_error("Interactive mode requires a terminal. Use autotest.sh for non-interactive runs.")
     rng = random.Random(args.seed)
     failures = 0
     passed = 0
@@ -119,13 +147,13 @@ def main():
         print("Review disorder, strategy/complexity, total and per-operation counts against subject.")
         return count
     print("Project:", root, "| profile:", args.profile, "| seed:", args.seed)
-    section("Build")
+    print("\n--- Build ---", flush=True)
     if not args.no_build:
         try:
             built = run(["make", "re"], timeout=args.build_timeout)
             print((built.stdout + built.stderr).decode(errors="replace"))
             if built.returncode:
-                raise ValueError("make re failed")
+                raise ValueError("make re failed; review the output above and verify the required re rule")
             again = run(["make"], timeout=args.build_timeout)
             print((again.stdout + again.stderr).decode(errors="replace"))
             if again.returncode:
@@ -136,9 +164,6 @@ def main():
             return 1
     if not os.access(binary, os.X_OK) or not Path(binary).is_file():
         report("Binary", "missing or not executable")
-        return 1
-    if checker and not os.access(checker, os.X_OK):
-        report("Checker", "missing or not executable")
         return 1
     report("Binary ready")
     section("Errors")
@@ -198,4 +223,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (KeyboardInterrupt, EOFError):
+        print("\nEvaluation cancelled.", file=sys.stderr)
         sys.exit(130)
