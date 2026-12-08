@@ -30,3 +30,7 @@ Both wrappers accept the same arguments; use `--help` for details.
 The built-in simulator validates every operation, final sorted stack A and empty stack B. Error output is checked separately on stdout and stderr. Random input includes negative values and fixed tests include integer limits. Reports individual correctness results and min/average/max operation counts.
 
 The walkthrough pauses before each section and supports custom integer lists. Benchmark stderr is displayed for manual review rather than assuming exact field names. Check the official evaluation sheet for performance thresholds, benchmark formatting and values, algorithms, Makefile rules and relinking, quoted input policy, Norminette and memory leaks. The tester does not certify these requirements. A passing result is not a complete evaluation.
+
+## Project detection and exit codes
+
+Without `--project`, the current directory is used. If launched inside the tester repository and its parent contains a Makefile (or binary with `--no-build`), the parent is selected. Otherwise specify the exact student project path; no recursive search is performed. Setup failures exit 2, test/build failures exit 1, successful runs exit 0, and cancellation exits 130. Both wrappers check that Python 3 and the tester engine are available.
